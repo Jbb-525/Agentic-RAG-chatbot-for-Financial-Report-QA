@@ -1,30 +1,30 @@
 # Financial Agentic RAG
 
-基于 **LangGraph** 的财报问答：对用户问题做分类与（可选）分解，结合 **Qdrant 向量检索** 与 **SQLite 财务数据**，带 **CRAG 式** 检索评估与查询改写，通过 **FastAPI + SSE** 推流到 **Vite + React** 前端。
+A **LangGraph**-based Q&A stack over financial reports: classify (and optionally decompose) the user question, combine **Qdrant** vector search with **SQLite** financial rows, apply a **CRAG-style** relevance check and query rewrite, and stream progress to a **Vite + React** UI via **FastAPI** and **SSE**.
 
-## 功能概览
+## Features
 
-| 模块 | 说明 |
-|------|------|
-| **Agent** | `classify` → `decompose`（可选）→ `retrieve` → `evaluate` → `rewrite`（可选）→ `generate` |
-| **检索** | 子问题级 `mode`: `sql` / `vector` / `both`；SQL 无结果时仅 SQL 会回退向量 |
-| **数据** | PDF → 文本分块嵌入 Qdrant；公司名触发 `yfinance` 等写入 `data/financials.db` |
-| **前端** | 聊天、上传 PDF、侧栏预览与推理步骤（SSE 事件） |
+| Area | Description |
+|------|-------------|
+| **Agent** | `classify` → optional `decompose` → `retrieve` → `evaluate` → optional `rewrite` → `generate` |
+| **Retrieval** | Per sub-question `mode`: `sql` / `vector` / `both`; SQL-only with no rows falls back to vector |
+| **Data** | PDFs → chunked text embedded in Qdrant; company key triggers `yfinance` (etc.) into `data/financials.db` |
+| **Frontend** | Chat, PDF upload, sidebar preview, reasoning steps from SSE events |
 
-## 技术栈
+## Tech stack
 
-Python 3.13+（示例环境）、LangChain / LangGraph、OpenAI（chat + `text-embedding-3-large`）、Qdrant、SQLAlchemy、FastAPI、Docling（PDF）、yfinance、RAGAS（可选评估）、React + Vite。
+Python 3.13+ (example env), LangChain / LangGraph, OpenAI (chat + `text-embedding-3-large`), Qdrant, SQLAlchemy, FastAPI, Docling (PDF), yfinance, RAGAS (optional eval), React + Vite.
 
-## 仓库结构
+## Repository layout
 
 ```
 RAG/
 ├── agent/
-│   ├── graph.py      # LangGraph 状态机与路由边
-│   ├── nodes.py      # 各节点：分类、分解、检索、评估、改写、生成
+│   ├── graph.py      # LangGraph state machine and conditional edges
+│   ├── nodes.py      # Nodes: classify, decompose, retrieve, evaluate, rewrite, generate
 │   └── prompts.py
 ├── api/
-│   └── main.py       # FastAPI：/query (SSE)、/files、/upload、/pdf/{filename}
+│   └── main.py       # FastAPI: /query (SSE), /files, /upload, /pdf/{filename}
 ├── ingestion/
 │   ├── pdf_parser.py
 │   ├── text_chunker.py
@@ -35,26 +35,26 @@ RAG/
 │   ├── vector_retriever.py
 │   ├── sql_retriever.py
 │   └── hybrid_retriever.py
-├── frontend/         # npm run dev → 默认 http://localhost:5173
+├── frontend/         # npm run dev → http://localhost:5173 by default
 ├── data/
-│   ├── raw/          # 上传的 PDF：建议 {company}_{year}.pdf
+│   ├── raw/          # Uploaded PDFs; naming: {company}_{year}.pdf recommended
 │   └── financials.db
-├── docker-compose.yml   # 仅 Qdrant
+├── docker-compose.yml   # Qdrant only
 ├── requirements.txt
 └── .env
 ```
 
-## 环境变量
+## Environment
 
-在项目根目录创建 `.env`（示例）：
+Create `.env` at the repo root:
 
 ```env
 OPENAI_API_KEY=sk-...
 ```
 
-向量库默认连接 `http://localhost:6333`，集合名在 `api/main.py` 与 `retrieval/vector_retriever.py` 中为 `financial_reports`（与嵌入维度 3072 一致）。
+Qdrant defaults to `http://localhost:6333`. Collection name is `financial_reports` in `api/main.py` and `retrieval/vector_retriever.py` (aligned with embedding size 3072).
 
-## 快速开始
+## Quick start
 
 ### 1. Qdrant
 
@@ -62,7 +62,7 @@ OPENAI_API_KEY=sk-...
 docker compose up -d
 ```
 
-### 2. Python 后端
+### 2. Python API
 
 ```bash
 python -m venv venv
@@ -71,50 +71,126 @@ pip install -r requirements.txt
 uvicorn api.main:app --reload --port 8000
 ```
 
-### 3. 前端
+### 3. Frontend
 
 ```bash
 cd frontend && npm install && npm run dev
 ```
 
-浏览器打开 `http://localhost:5173`。后端 CORS 已允许该来源。
+Open `http://localhost:5173` in the browser. CORS allows that origin on the API.
 
-### 4. 数据
+### 4. Data
 
-- 将 PDF 放入 `data/raw/`，或通过前端上传（会触发解析、分块、写入 Qdrant，并拉取该公司财务数据写入 SQLite）。
-- 文件名建议：`google_2024.pdf`（`api/main.py` 按 `{company}_{year}` 解析展示）。
+- Drop PDFs into `data/raw/`, or upload from the UI (triggers parse, chunk, Qdrant upsert, and financial fetch into SQLite).
+- Suggested filename: `google_2024.pdf` (`api/main.py` groups listings by `{company}_{year}` from the stem).
 
-## API 摘要
+## API
 
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/query` | Body: `{"question":"..."}`，SSE：`classify`、`decompose`、`retrieve`、`evaluate`、`rewrite`、`answer`、`error` |
-| GET | `/files` | 按公司分组的已上传 PDF 列表 |
-| POST | `/upload` | `multipart/form-data` 上传 PDF 并后台入库 |
-| GET | `/pdf/{filename}` | 返回原始 PDF 文件 |
+| Method | Path | Notes |
+|--------|------|--------|
+| POST | `/query` | Body: `{"question":"..."}`. SSE: `classify`, `decompose`, `retrieve`, `evaluate`, `rewrite`, `answer`, `error` |
+| GET | `/files` | PDFs grouped by company |
+| POST | `/upload` | `multipart/form-data` PDF; ingestion runs in a background thread |
+| GET | `/pdf/{filename}` | Raw PDF bytes |
 
-## Agent 与「Router」流程图
+## Platform architecture (pipeline style)
 
-图上的路由对应 `agent/graph.py` 中的 **条件边**：`classify` 后按 `query_type` 分支；`evaluate` 后按子问题集合里是否仍存在 `rewriting` 状态决定走改写还是生成。
+High-level layout inspired by a left-to-right “sources → understanding → agent → outputs” platform diagram, with a **specialization / config** band underneath. This is the **system** view; the next section is the **LangGraph node-level** router.
+
+```mermaid
+flowchart TB
+  subgraph row_top[" "]
+    direction LR
+
+    subgraph DS["DATA SOURCES"]
+      direction TB
+      U[Unstructured data<br/>Annual report PDFs]
+      S[Structured data<br/>SQLite · yfinance pipeline]
+      P[Remote services<br/>OpenAI · Qdrant]
+    end
+
+    subgraph DIP["DATA UNDERSTANDING PIPELINE"]
+      direction TB
+      CI(["Continuous ingestion"])
+      DU[Document understanding<br/>Docling parse · chunk · embed]
+      DB[(Datastore<br/>Qdrant collection)]
+      CI --> DU --> DB
+    end
+
+    subgraph AG["AGENTIC RAG"]
+      direction TB
+      JO(["Graph + hybrid retrieval"])
+      MR[Mixture of retrievers<br/>vector · SQL · fallback]
+      RK[Relevance · CRAG evaluate]
+      GLM[Grounded answer<br/>generate node]
+      JO --> MR --> RK --> GLM
+    end
+
+    subgraph OUT["OUTPUTS"]
+      direction TB
+      GUI[Platform GUI<br/>Vite · React]
+      API[REST · SSE]
+      PDFV[PDF preview · /files · /pdf]
+    end
+
+    DS --> DIP
+    DIP --> AG
+    AG --> OUT
+  end
+
+  subgraph SE["SPECIALIZATION ENGINE"]
+    direction LR
+    PR[System prompts<br/>agent/prompts.py]
+    HY[Hyperparameters<br/>threshold · retries · top_k]
+    FB[Feedback channel<br/>SSE reasoning events]
+    EV[Evaluation<br/>RAGAS optional]
+  end
+
+  row_top --- SE
+
+  style DS fill:#ffffff,stroke:#2563eb,stroke-width:2px
+  style DIP fill:#ffffff,stroke:#2563eb,stroke-width:2px
+  style AG fill:#ffffff,stroke:#2563eb,stroke-width:2px
+  style OUT fill:#ffffff,stroke:#2563eb,stroke-width:2px
+  style SE fill:#f8fafc,stroke:#64748b,stroke-width:2px
+  style CI fill:#dbeafe,stroke:#2563eb,stroke-width:1px
+  style JO fill:#dbeafe,stroke:#2563eb,stroke-width:1px
+```
+
+**How this maps to the repo**
+
+| Diagram block | This project |
+|---------------|----------------|
+| Data sources | `data/raw/*.pdf`, `data/financials.db`, OpenAI + Qdrant + yfinance |
+| Understanding pipeline | `ingestion/*` on upload or `run_ingestion.py`; vectors land in Qdrant |
+| Agentic RAG | LangGraph in `agent/graph.py` — classify / decompose live *above* retrieve in the detailed graph |
+| Outputs | `frontend/`, `api/main.py` routes |
+| Specialization engine | Prompts, `RELEVANCE_THRESHOLD` / `MAX_RETRIES`, SSE telemetry, optional RAGAS |
+
+For a **pixel-perfect** match to a vendor-style deck (exact chevrons, icons, pill headers), export from [draw.io](https://app.diagrams.net) or Figma using this section order; Mermaid is best for keeping the diagram **in sync with the repo** in GitHub.
+
+## Agent / router flow
+
+Routing matches **conditional edges** in `agent/graph.py`: after `classify`, branch on `query_type`; after `evaluate`, branch on whether any sub-question is still in `rewriting` state.
 
 ```mermaid
 flowchart TD
-    subgraph entry["入口"]
-        Q[用户问题]
+    subgraph entry["Entry"]
+        Q[User question]
     end
 
-    Q --> C[classify<br/>LLM: query_type + mode<br/>simple 时预填 1 条 sub_question]
+    Q --> C[classify<br/>LLM: query_type + mode<br/>simple → one prefilled sub_question]
 
     C --> R1{query_type == simple?}
-    R1 -->|是| RET[retrieve<br/>按子问题 mode: vector / sql / both]
-    R1 -->|否 multihop / cross_document| D[decompose<br/>LLM 拆成多条 sub_questions]
+    R1 -->|yes| RET[retrieve<br/>per sub-question mode: vector / sql / both]
+    R1 -->|no multihop / cross_document| D[decompose<br/>LLM → multiple sub_questions]
     D --> RET
 
-    RET --> E[evaluate<br/>SQL 校验或向量均分 vs 阈值<br/>更新 status: done / rewriting / best_effort]
+    RET --> E[evaluate<br/>SQL validation or vector score vs threshold<br/>status: done / rewriting / best_effort]
 
-    E --> R2{任一子问题<br/>status == rewriting?}
-    R2 -->|是| RW[rewrite<br/>LLM 改写 search_query<br/>retry_count++]
-    R2 -->|否| G[generate<br/>汇总上下文 → 最终答案 + sources]
+    E --> R2{any sub_question<br/>status == rewriting?}
+    R2 -->|yes| RW[rewrite<br/>LLM new search_query<br/>retry_count++]
+    R2 -->|no| G[generate<br/>aggregate context → answer + sources]
 
     RW --> RET
     G --> END([END])
@@ -127,23 +203,22 @@ flowchart TD
     style G fill:#e8fce8
 ```
 
-**与代码的对应关系**
+**Code mapping**
 
-- `query_type == "simple"` → 直接进入 `retrieve`（`graph.py` 中 `_route_after_classify`）。
-- 否则先 `decompose`，再 `retrieve`。
-- `should_continue`：若存在 `rewriting` → `rewrite` → 再次 `retrieve`；否则 → `generate` → `END`。
-- 阈值与重试：`agent/nodes.py` 中 `RELEVANCE_THRESHOLD = 0.55`，`MAX_RETRIES = 1`。
+- `query_type == "simple"` → `retrieve` immediately (`_route_after_classify` in `graph.py`).
+- Otherwise → `decompose`, then `retrieve`.
+- `should_continue`: if any status is `rewriting` → `rewrite` → `retrieve` again; else → `generate` → `END`.
+- Thresholds: `RELEVANCE_THRESHOLD = 0.55`, `MAX_RETRIES = 1` in `agent/nodes.py`.
 
-## 离线 / 批处理入库
+## Batch ingestion
 
-如需不通过 API 单独跑入库，可使用 `ingestion/run_ingestion.py`（按该脚本内说明调用）。
+To ingest without the HTTP API, use `ingestion/run_ingestion.py` (see comments inside the script).
 
-## 关于流程图出图
+## Exporting the diagram as an image
 
-- **本仓库 README 已含 Mermaid**：在 GitHub、GitLab、多数支持 Mermaid 的 Markdown 预览中会直接渲染成图。
-- 需要 **PNG/SVG 文件** 时：把上面代码块复制到 [Mermaid Live Editor](https://mermaid.live) 导出即可；或在本地安装 Mermaid CLI 从 `.md` 生成图片。
-- 本助手**不会**用「文生图」模型画架构图（不准确）；技术流程用 **Mermaid / draw.io** 更合适。
+- Mermaid in this README renders on GitHub, GitLab, and many Markdown previews.
+- For **PNG/SVG**, paste the diagram into [Mermaid Live Editor](https://mermaid.live) or use the Mermaid CLI on this file.
 
-## 许可
+## License
 
-按项目需要自行补充 LICENSE。
+Add a LICENSE file as needed for your project.

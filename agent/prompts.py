@@ -2,21 +2,27 @@ CLASSIFY_PROMPT = """Classify this financial question and decide the retrieval m
 
 Question: {question}
 
-Return JSON with exactly these two fields:
+Return JSON with these fields:
 {{
   "type": "simple" | "multihop" | "cross_document",
-  "mode": "sql" | "vector" | "both"
+  "mode": "sql" | "vector",
+  "company": "<lowercase company name>" | null,
+  "year": <integer fiscal year> | null
 }}
 
 type rules:
-- simple: single fact, one company, one metric, one time period
-- multihop: requires chaining multiple facts for one company
+- simple: single fact, one company, one metric, one time period — AND needs only one retrieval type
+- multihop: requires chaining multiple facts, OR needs both a number AND an explanation/reason
 - cross_document: comparing across companies OR multi-year analysis
 
-mode rules:
+mode rules (only applies when type is simple):
 - sql:    asks for a specific number (revenue, profit, R&D, CapEx, assets, EPS, etc.)
 - vector: asks for reasoning, strategy, risk, management commentary, qualitative context
-- both:   needs numbers AND context (e.g. "how much and why", comparisons with explanation)
+
+company: lowercase name of the company if clearly stated (e.g. "google", "apple"), otherwise null
+year: fiscal year integer if clearly stated (e.g. 2023), otherwise null
+
+If the question needs both a number AND an explanation, set type to multihop so it gets decomposed.
 
 Return only valid JSON, no explanation."""
 
@@ -25,26 +31,38 @@ DECOMPOSE_PROMPT = """Break this financial question into 2-4 sub-questions.
 For each sub-question provide:
 - "question": the sub-question in plain language
 - "search_query": a retrieval-optimized version using financial report terminology
-- "mode": "sql" | "vector" | "both"
+- "mode": "sql" | "vector"
+- "company": the specific company this sub-question is about (e.g. "google", "apple", "meta"), or null if it spans multiple companies
+- "year": the fiscal year as an integer (e.g. 2023), or null if not specified
 
 Original question: {question}
 
 mode rules:
 - sql:    specific metrics (revenue, net income, R&D expenses, capital expenditure, EPS, total assets)
 - vector: reasoning, strategy, risk factors, management discussion, qualitative analysis
-- both:   needs numbers + context
 
 Example output:
 [
   {{
-    "question": "What was Google's R&D spending in 2023 and 2024?",
-    "search_query": "research and development expenses 2023 2024 annual",
-    "mode": "sql"
+    "question": "What was Google's R&D spending in 2023?",
+    "search_query": "research and development expenses 2023 annual",
+    "mode": "sql",
+    "company": "google",
+    "year": 2023
+  }},
+  {{
+    "question": "What was Meta's R&D spending in 2023?",
+    "search_query": "research and development expenses 2023 annual",
+    "mode": "sql",
+    "company": "meta",
+    "year": 2023
   }},
   {{
     "question": "Why did Google increase R&D investment?",
     "search_query": "research development investment strategy AI focus management discussion",
-    "mode": "vector"
+    "mode": "vector",
+    "company": "google",
+    "year": null
   }}
 ]
 

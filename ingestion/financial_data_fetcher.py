@@ -6,7 +6,6 @@ import sqlite3
 import pandas as pd
 import yfinance as yf
 
-# Map the company name (from PDF filename) to ticker symbol
 COMPANY_TICKER_MAP = {
     "apple": "AAPL",
     "microsoft": "MSFT",
@@ -17,36 +16,17 @@ COMPANY_TICKER_MAP = {
     "nvidia": "NVDA",
 }
 
-CREATE_TABLE_SQL = """
-CREATE TABLE IF NOT EXISTS financials (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    company     TEXT    NOT NULL,
-    ticker      TEXT    NOT NULL,
-    data_year   INTEGER NOT NULL,
-    metric      TEXT    NOT NULL,
-    value       REAL,
-    section     TEXT,
-    period      TEXT    DEFAULT 'annual',
-    currency    TEXT    DEFAULT 'USD'
-);
-"""
-
-# Which statements to pull and what to call them
 STATEMENTS = [
-    ("income_statement",  "financials"),
-    ("balance_sheet",     "balance_sheet"),
-    ("cash_flow",         "cashflow"),
+    ("income_statement", "financials"),
+    ("balance_sheet",    "balance_sheet"),
+    ("cash_flow",        "cashflow"),
 ]
 
 
 def fetch_financials(company: str) -> pd.DataFrame:
-    """
-    Fetch all annual financial data for a company from Yahoo Finance.
-    Returns a DataFrame ready to insert into SQLite.
-    """
     ticker_symbol = COMPANY_TICKER_MAP.get(company.lower())
     if not ticker_symbol:
-        print(f"  [WARN] No ticker mapping for '{company}', skipping API fetch.")
+        print(f"  [WARN] No ticker mapping for '{company}', skipping.")
         return pd.DataFrame()
 
     ticker = yf.Ticker(ticker_symbol)
@@ -54,7 +34,7 @@ def fetch_financials(company: str) -> pd.DataFrame:
 
     for section, attr in STATEMENTS:
         try:
-            df = getattr(ticker, attr)  # DataFrame: metrics × dates
+            df = getattr(ticker, attr)
         except Exception as e:
             print(f"  [WARN] Could not fetch {section} for {ticker_symbol}: {e}")
             continue
@@ -68,14 +48,14 @@ def fetch_financials(company: str) -> pd.DataFrame:
                 if pd.isna(value):
                     continue
                 rows.append({
-                    "company": company.lower(),
-                    "ticker": ticker_symbol,
+                    "company":   company.lower(),
+                    "ticker":    ticker_symbol,
                     "data_year": data_year,
-                    "metric": str(metric).lower().strip(),
-                    "value": float(value),
-                    "section": section,
-                    "period": "annual",
-                    "currency": "USD",
+                    "metric":    str(metric).lower().strip(),
+                    "value":     float(value),
+                    "section":   section,
+                    "period":    "annual",
+                    "currency":  "USD",
                 })
 
     return pd.DataFrame(rows)
@@ -85,10 +65,7 @@ def store_to_sqlite(df: pd.DataFrame, db_path: str):
     if df.empty:
         return
     conn = sqlite3.connect(db_path)
-    conn.execute(CREATE_TABLE_SQL)
-    # Delete existing rows for this company before inserting to prevent duplicates
-    companies = df["company"].unique().tolist()
-    for company in companies:
+    for company in df["company"].unique():
         conn.execute("DELETE FROM financials WHERE company = ?", (company,))
     df.to_sql("financials", conn, if_exists="append", index=False)
     conn.commit()
@@ -101,5 +78,5 @@ def fetch_and_store(company: str, db_path: str):
     if df.empty:
         print(f"  [SKIP] No data returned for {company}.")
         return
-    print(f"  {len(df)} rows ({df['section'].value_counts().to_dict()}) → SQLite")
+    print(f"  {len(df)} rows → SQLite")
     store_to_sqlite(df, db_path)

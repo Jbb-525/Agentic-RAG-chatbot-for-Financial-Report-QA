@@ -16,10 +16,11 @@ load_dotenv(Path(__file__).parent.parent / ".env")
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from agent.graph import app_graph, AgentState
+from ingestion.db_schema import init_db, register_company, register_report, is_already_ingested
 from ingestion.pdf_parser import parse_pdf
-from ingestion.text_chunker import chunk_documents
+from ingestion.text_chunker import chunk_documents_hierarchical
 from ingestion.embedder import embed_and_store
-from ingestion.financial_data_fetcher import fetch_and_store
+from ingestion.financial_data_fetcher import fetch_and_store, COMPANY_TICKER_MAP
 
 RAW_DIR = Path("data/raw")
 DB_PATH = "data/financials.db"
@@ -176,8 +177,21 @@ def _sse(event: str, data: dict) -> str:
 
 
 def _ingest_file(pdf_path: Path):
-    company = pdf_path.stem.split("_")[0]
-    parsed = parse_pdf(str(pdf_path))
-    chunks = chunk_documents(parsed["text_chunks"])
-    embed_and_store(chunks, collection_name=COLLECTION)
+    init_db(DB_PATH)
+    parts     = pdf_path.stem.split("_")
+    company   = parts[0].lower()
+    year      = int(parts[-1]) if parts[-1].isdigit() else 0
+    report_id = f"{company}_{year}"
+    ticker    = COMPANY_TICKER_MAP.get(company)
+
+    register_company(company, ticker, DB_PATH)
+    register_report(report_id, company, year, pdf_path.name, DB_PATH)
+
+    if not is_already_ingested(report_id, DB_PATH):
+        parsed = parse_pdf(str(pdf_path))
+        parents, children = chunk_documents_hierarchical(
+            parsed["text_chunks"], report_id=report_id
+        )
+        embed_and_store(parents, children, collection_name=COLLECTION, db_path=DB_PATH)
+
     fetch_and_store(company, db_path=DB_PATH)
