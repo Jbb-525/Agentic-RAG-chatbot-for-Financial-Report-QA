@@ -1,224 +1,103 @@
 # Financial Agentic RAG
 
-A **LangGraph**-based Q&A stack over financial reports: classify (and optionally decompose) the user question, combine **Qdrant** vector search with **SQLite** financial rows, apply a **CRAG-style** relevance check and query rewrite, and stream progress to a **Vite + React** UI via **FastAPI** and **SSE**.
+An agentic Retrieval-Augmented Generation system for querying financial reports, built with LangGraph. The agent classifies and decomposes user questions, routes to the appropriate retrieval strategy (vector or SQL), evaluates result relevance with a CRAG-style loop, and streams reasoning steps to a React frontend via Server-Sent Events.
 
-## Features
+![Pipeline](pipeline.svg)
 
-| Area | Description |
-|------|-------------|
-| **Agent** | `classify` → optional `decompose` → `retrieve` → `evaluate` → optional `rewrite` → `generate` |
-| **Retrieval** | Per sub-question `mode`: `sql` / `vector` / `both`; SQL-only with no rows falls back to vector |
-| **Data** | PDFs → chunked text embedded in Qdrant; company key triggers `yfinance` (etc.) into `data/financials.db` |
-| **Frontend** | Chat, PDF upload, sidebar preview, reasoning steps from SSE events |
+## Key Features
 
-## Tech stack
+- **Agentic query pipeline** — LangGraph state machine with `classify → decompose → route → retrieve → evaluate → rewrite → generate` nodes; multi-hop and cross-document questions are automatically broken into sub-questions
+- **Hybrid retrieval** — per sub-question routing between Qdrant vector search and SQLite SQL queries, with automatic fallback from SQL to vector when no rows are returned
+- **Parent-Child chunking** — PDFs are chunked into 512-char parent chunks (stored in SQLite for context) and 128-char child chunks (embedded and stored in Qdrant); retrieval fetches children for precision, returns parent text for richer context
+- **CRAG-style evaluation** — relevance scored by cosine similarity threshold (0.55); low-scoring sub-questions trigger an LLM query rewrite and re-retrieval (max 1 retry)
+- **Structured financial data** — yfinance pipeline ingests key financial metrics into SQLite alongside the vector store, enabling precise numerical queries
+- **Streaming UI** — FastAPI SSE endpoint streams per-node reasoning events to a Vite + React chat interface with PDF preview
 
-Python 3.13+ (example env), LangChain / LangGraph, OpenAI (chat + `text-embedding-3-large`), Qdrant, SQLAlchemy, FastAPI, Docling (PDF), yfinance, RAGAS (optional eval), React + Vite.
+## Tech Stack
 
-## Repository layout
+| Layer | Technology |
+|-------|-----------|
+| Agent | LangGraph, LangChain |
+| LLM & Embeddings | OpenAI GPT-4o-mini, text-embedding-3-large (3072-dim) |
+| Vector Store | Qdrant |
+| Relational Store | SQLite |
+| PDF Parsing | Docling (layout-aware, table extraction) |
+| Financial Data | yfinance |
+| API | FastAPI, SSE |
+| Frontend | React, Vite |
+| Evaluation | RAGAS (optional) |
+
+## Architecture
 
 ```
 RAG/
 ├── agent/
-│   ├── graph.py      # LangGraph state machine and conditional edges
-│   ├── nodes.py      # Nodes: classify, decompose, retrieve, evaluate, rewrite, generate
+│   ├── graph.py          # LangGraph state machine and conditional edges
+│   ├── nodes.py          # classify, decompose, route, retrieve, evaluate, rewrite, generate
 │   └── prompts.py
 ├── api/
-│   └── main.py       # FastAPI: /query (SSE), /files, /upload, /pdf/{filename}
+│   └── main.py           # FastAPI: /query (SSE), /upload, /files, /pdf
 ├── ingestion/
-│   ├── pdf_parser.py
-│   ├── text_chunker.py
-│   ├── embedder.py
+│   ├── pdf_parser.py     # Docling: extracts text and tables with section metadata
+│   ├── text_chunker.py   # Parent-Child hierarchical chunking
+│   ├── embedder.py       # Embeds child chunks → Qdrant; parents → SQLite
 │   ├── financial_data_fetcher.py
 │   └── run_ingestion.py
 ├── retrieval/
 │   ├── vector_retriever.py
-│   ├── sql_retriever.py
-│   └── hybrid_retriever.py
-├── frontend/         # npm run dev → http://localhost:5173 by default
+│   └── sql_retriever.py
+├── frontend/
 ├── data/
-│   ├── raw/          # Uploaded PDFs; naming: {company}_{year}.pdf recommended
+│   ├── raw/              # PDFs — naming: {company}_{year}.pdf
 │   └── financials.db
-├── docker-compose.yml   # Qdrant only
-├── requirements.txt
-└── .env
+└── docker-compose.yml    # Qdrant
 ```
 
-## Environment
+## Quick Start
 
-Create `.env` at the repo root:
-
-```env
-OPENAI_API_KEY=sk-...
-```
-
-Qdrant defaults to `http://localhost:6333`. Collection name is `financial_reports` in `api/main.py` and `retrieval/vector_retriever.py` (aligned with embedding size 3072).
-
-## Quick start
-
-### 1. Qdrant
-
+**1. Start Qdrant**
 ```bash
 docker compose up -d
 ```
 
-### 2. Python API
-
+**2. Set up environment**
 ```bash
 python -m venv venv
 source venv/bin/activate   # Windows: venv\Scripts\activate
 pip install -r requirements.txt
+```
+
+Create `.env` at the repo root:
+```env
+OPENAI_API_KEY=sk-...
+```
+
+**3. Ingest data**
+
+Drop PDFs into `data/raw/` (filename format: `apple_2024.pdf`), then run:
+```bash
+python ingestion/run_ingestion.py
+```
+
+Or upload directly from the UI — ingestion runs automatically in the background.
+
+**4. Start the API**
+```bash
 uvicorn api.main:app --reload --port 8000
 ```
 
-### 3. Frontend
-
+**5. Start the frontend**
 ```bash
 cd frontend && npm install && npm run dev
 ```
 
-Open `http://localhost:5173` in the browser. CORS allows that origin on the API.
+Open `http://localhost:5173`.
 
-### 4. Data
+## API Reference
 
-- Drop PDFs into `data/raw/`, or upload from the UI (triggers parse, chunk, Qdrant upsert, and financial fetch into SQLite).
-- Suggested filename: `google_2024.pdf` (`api/main.py` groups listings by `{company}_{year}` from the stem).
-
-## API
-
-| Method | Path | Notes |
-|--------|------|--------|
-| POST | `/query` | Body: `{"question":"..."}`. SSE: `classify`, `decompose`, `retrieve`, `evaluate`, `rewrite`, `answer`, `error` |
-| GET | `/files` | PDFs grouped by company |
-| POST | `/upload` | `multipart/form-data` PDF; ingestion runs in a background thread |
-| GET | `/pdf/{filename}` | Raw PDF bytes |
-
-## Platform architecture (pipeline style)
-
-High-level layout inspired by a left-to-right “sources → understanding → agent → outputs” platform diagram, with a **specialization / config** band underneath. This is the **system** view; the next section is the **LangGraph node-level** router.
-
-```mermaid
-flowchart TB
-  subgraph row_top[" "]
-    direction LR
-
-    subgraph DS["DATA SOURCES"]
-      direction TB
-      U[Unstructured data<br/>Annual report PDFs]
-      S[Structured data<br/>SQLite · yfinance pipeline]
-      P[Remote services<br/>OpenAI · Qdrant]
-    end
-
-    subgraph DIP["DATA UNDERSTANDING PIPELINE"]
-      direction TB
-      CI(["Continuous ingestion"])
-      DU[Document understanding<br/>Docling parse · chunk · embed]
-      DB[(Datastore<br/>Qdrant collection)]
-      CI --> DU --> DB
-    end
-
-    subgraph AG["AGENTIC RAG"]
-      direction TB
-      JO(["Graph + hybrid retrieval"])
-      MR[Mixture of retrievers<br/>vector · SQL · fallback]
-      RK[Relevance · CRAG evaluate]
-      GLM[Grounded answer<br/>generate node]
-      JO --> MR --> RK --> GLM
-    end
-
-    subgraph OUT["OUTPUTS"]
-      direction TB
-      GUI[Platform GUI<br/>Vite · React]
-      API[REST · SSE]
-      PDFV[PDF preview · /files · /pdf]
-    end
-
-    DS --> DIP
-    DIP --> AG
-    AG --> OUT
-  end
-
-  subgraph SE["SPECIALIZATION ENGINE"]
-    direction LR
-    PR[System prompts<br/>agent/prompts.py]
-    HY[Hyperparameters<br/>threshold · retries · top_k]
-    FB[Feedback channel<br/>SSE reasoning events]
-    EV[Evaluation<br/>RAGAS optional]
-  end
-
-  row_top --- SE
-
-  style DS fill:#ffffff,stroke:#2563eb,stroke-width:2px
-  style DIP fill:#ffffff,stroke:#2563eb,stroke-width:2px
-  style AG fill:#ffffff,stroke:#2563eb,stroke-width:2px
-  style OUT fill:#ffffff,stroke:#2563eb,stroke-width:2px
-  style SE fill:#f8fafc,stroke:#64748b,stroke-width:2px
-  style CI fill:#dbeafe,stroke:#2563eb,stroke-width:1px
-  style JO fill:#dbeafe,stroke:#2563eb,stroke-width:1px
-```
-
-**How this maps to the repo**
-
-| Diagram block | This project |
-|---------------|----------------|
-| Data sources | `data/raw/*.pdf`, `data/financials.db`, OpenAI + Qdrant + yfinance |
-| Understanding pipeline | `ingestion/*` on upload or `run_ingestion.py`; vectors land in Qdrant |
-| Agentic RAG | LangGraph in `agent/graph.py` — classify / decompose live *above* retrieve in the detailed graph |
-| Outputs | `frontend/`, `api/main.py` routes |
-| Specialization engine | Prompts, `RELEVANCE_THRESHOLD` / `MAX_RETRIES`, SSE telemetry, optional RAGAS |
-
-For a **pixel-perfect** match to a vendor-style deck (exact chevrons, icons, pill headers), export from [draw.io](https://app.diagrams.net) or Figma using this section order; Mermaid is best for keeping the diagram **in sync with the repo** in GitHub.
-
-## Agent / router flow
-
-Routing matches **conditional edges** in `agent/graph.py`: after `classify`, branch on `query_type`; after `evaluate`, branch on whether any sub-question is still in `rewriting` state.
-
-```mermaid
-flowchart TD
-    subgraph entry["Entry"]
-        Q[User question]
-    end
-
-    Q --> C[classify<br/>LLM: query_type + mode<br/>simple → one prefilled sub_question]
-
-    C --> R1{query_type == simple?}
-    R1 -->|yes| RET[retrieve<br/>per sub-question mode: vector / sql / both]
-    R1 -->|no multihop / cross_document| D[decompose<br/>LLM → multiple sub_questions]
-    D --> RET
-
-    RET --> E[evaluate<br/>SQL validation or vector score vs threshold<br/>status: done / rewriting / best_effort]
-
-    E --> R2{any sub_question<br/>status == rewriting?}
-    R2 -->|yes| RW[rewrite<br/>LLM new search_query<br/>retry_count++]
-    R2 -->|no| G[generate<br/>aggregate context → answer + sources]
-
-    RW --> RET
-    G --> END([END])
-
-    style C fill:#e8f4fc
-    style D fill:#e8f4fc
-    style RET fill:#fff4e6
-    style E fill:#fce8e8
-    style RW fill:#e8f4fc
-    style G fill:#e8fce8
-```
-
-**Code mapping**
-
-- `query_type == "simple"` → `retrieve` immediately (`_route_after_classify` in `graph.py`).
-- Otherwise → `decompose`, then `retrieve`.
-- `should_continue`: if any status is `rewriting` → `rewrite` → `retrieve` again; else → `generate` → `END`.
-- Thresholds: `RELEVANCE_THRESHOLD = 0.55`, `MAX_RETRIES = 1` in `agent/nodes.py`.
-
-## Batch ingestion
-
-To ingest without the HTTP API, use `ingestion/run_ingestion.py` (see comments inside the script).
-
-## Exporting the diagram as an image
-
-- Mermaid in this README renders on GitHub, GitLab, and many Markdown previews.
-- For **PNG/SVG**, paste the diagram into [Mermaid Live Editor](https://mermaid.live) or use the Mermaid CLI on this file.
-
-## License
-
-Add a LICENSE file as needed for your project.
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/query` | `{"question": "..."}` — SSE stream of reasoning events and final answer |
+| GET | `/files` | List ingested PDFs grouped by company |
+| POST | `/upload` | Upload a PDF; triggers ingestion in background |
+| GET | `/pdf/{filename}` | Serve raw PDF bytes |
